@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gama Repainter | AI Color Replacement</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- EXIF-JS -->
+    <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Rajdhani:wght@500;700&display=swap');
+        
+        body { font-family: 'Rajdhani', sans-serif; background-color: #050505; color: #e2e8f0; overflow-x: hidden; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+
+        /* Background Grid "Cyberpunk" */
+        .bg-grid {
+            background-image: linear-gradient(rgba(16, 185, 129, 0.05) 1px, transparent 1px),
+            linear-gradient(90deg, rgba(16, 185, 129, 0.05) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+
+        /* Drag & Drop */
+        .drop-zone { transition: all 0.3s ease; border: 2px dashed #334155; }
+        .drop-zone.dragover { background-color: rgba(16, 185, 129, 0.1); border-color: #10b981; box-shadow: 0 0 30px rgba(16, 185, 129, 0.2) inset; }
+        
+        /* Interactive Viewer */
+        .interactive-wrapper { position: relative; width: 100%; border-radius: 0.2rem; overflow: hidden; border: 1px solid #334155; background: #000; aspect-ratio: 16/9; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+        
+        #displayArea { position: relative; width: 100%; height: 100%; cursor: crosshair; }
+        #baseImg { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+        #renderCanvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; z-index: 5; }
+        
+        /* Eyedropper Tooltip */
+        #eyeDropperTip { position: fixed; width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; border-bottom-left-radius: 0; transform: rotate(45deg); pointer-events: none; display: none; z-index: 100; box-shadow: 0 0 10px rgba(0,0,0,0.5); }
+        .tip-color { width: 100%; height: 100%; border-radius: inherit; }
+
+        /* Color Palette Area */
+        .palette-container { width: 100%; background: #0a0a0a; border-top: 1px solid #334155; padding: 10px; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; z-index: 10; }
+        .swatch { width: 30px; height: 30px; border-radius: 4px; border: 1px solid #334155; cursor: pointer; transition: all 0.2s; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.3); }
+        .swatch:hover { transform: scale(1.2); border-color: #10b981; box-shadow: 0 0 10px #10b981; z-index: 2; }
+
+        /* Sliders */
+        .cyber-slider { appearance: none; width: 100%; height: 2px; background: #334155; outline: none; margin-top: 5px; }
+        .cyber-slider::-webkit-slider-thumb { appearance: none; width: 10px; height: 16px; background: #10b981; cursor: ew-resize; box-shadow: 0 0 8px #10b981; border-radius: 1px; transition: transform 0.1s; }
+        .cyber-slider::-webkit-slider-thumb:hover { transform: scale(1.5); }
+
+        /* Terminal Logs */
+        .terminal { background: #0a0a0a; border: 1px solid #333; font-family: 'JetBrains Mono', monospace; font-size: 12px; height: 150px; overflow-y: auto; padding: 10px; color: #10b981; text-shadow: 0 0 5px rgba(16, 185, 129, 0.5); }
+        .terminal::-webkit-scrollbar { width: 5px; background: #111; }
+        .terminal::-webkit-scrollbar-thumb { background: #333; }
+
+        /* Botões */
+        .tool-btn { position: relative; overflow: hidden; transition: all 0.2s; clip-path: polygon(10% 0, 100% 0, 100% 90%, 90% 100%, 0 100%, 0 10%); }
+        .tool-btn:hover { background-color: rgba(255, 255, 255, 0.05); border-color: #10b981; }
+        .tool-btn.active { background-color: #10b981; color: black; font-weight: bold; border-color: #10b981; box-shadow: 0 0 15px rgba(16, 185, 129, 0.4); }
+
+        /* Rule Cards */
+        .rule-card { background: rgba(0,0,0,0.6); border: 1px solid #334155; border-left: 3px solid #10b981; padding: 10px; display: flex; flex-direction: column; gap: 8px; animation: slideIn 0.3s ease-out; }
+        @keyframes slideIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: translateX(0); } }
+        
+        .color-input { appearance: none; -webkit-appearance: none; width: 35px; height: 35px; border: 1px solid #475569; border-radius: 4px; padding: 0; cursor: pointer; background: none; }
+        .color-input::-webkit-color-swatch-wrapper { padding: 0; }
+        .color-input::-webkit-color-swatch { border: none; border-radius: 3px; }
+
+        canvas.histogram-canvas { width: 100%; height: 80px; background: #111; border: 1px solid #333; }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-grid selection:bg-emerald-500 selection:text-white">
+
+    <div id="eyeDropperTip">
+        <div class="tip-color" id="eyeDropperColor"></div>
+    </div>
+
+    <!-- Header -->
+    <header class="bg-black/80 backdrop-blur-md border-b border-emerald-900/30 py-4 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
+            <div class="flex items-center gap-3">
+                <i class="fa-solid fa-fill-drip text-emerald-500 text-3xl animate-pulse" style="text-shadow: 0 0 10px rgba(16,185,129,0.5)"></i>
+                <div>
+                    <h1 class="text-3xl font-bold tracking-widest text-white uppercase" style="text-shadow: 0 0 10px rgba(16,185,129,0.5)">Gama Repainter <span class="text-xs align-top text-black bg-emerald-500 px-1 font-bold italic">ULTRA</span></h1>
+                </div>
+            </div>
+            <div class="flex items-center gap-4 text-xs font-mono">
+                <div class="flex items-center gap-2 text-slate-500">
+                    <i class="fa-solid fa-palette"></i>
+                    <span id="gpuStatus" class="text-emerald-400">HUE MATRICES: ONLINE</span>
+                </div>
+                <div class="hidden sm:block text-slate-600">|</div>
+                <div class="hidden sm:block text-slate-500">V.9.0.0 CHROMA-SHIFT</div>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow w-full max-w-[1400px] mx-auto p-4 sm:p-8 flex flex-col gap-8">
+        
+        <!-- Upload Area -->
+        <div id="uploadSection" class="w-full py-16 transition-all duration-500">
+            <div id="dropZone" class="drop-zone rounded-sm p-16 text-center cursor-pointer hover:bg-emerald-900/10 relative group bg-[#0a0a0a]">
+                <div class="absolute top-0 left-0 w-2 h-2 border-t-2 border-l-2 border-emerald-500"></div>
+                <div class="absolute top-0 right-0 w-2 h-2 border-t-2 border-r-2 border-emerald-500"></div>
+                <div class="absolute bottom-0 left-0 w-2 h-2 border-b-2 border-l-2 border-emerald-500"></div>
+                <div class="absolute bottom-0 right-0 w-2 h-2 border-b-2 border-r-2 border-emerald-500"></div>
+                
+                <i class="fa-solid fa-paint-roller text-5xl text-slate-700 group-hover:text-emerald-500 transition-colors mb-6 group-hover:scale-110 duration-300"></i>
+                <h3 class="text-2xl font-bold text-white mb-2 tracking-wider">INITIATE UPLOAD SEQUENCE</h3>
+                <p class="text-slate-500 font-mono text-sm">DROP IMAGE OR <span class="text-emerald-500 font-bold">CTRL+V</span> TO ENGAGE</p>
+                <input type="file" id="fileInput" class="hidden" accept="image/*">
+            </div>
+        </div>
+
+        <!-- Dashboard -->
+        <div id="resultDashboard" class="hidden flex flex-col lg:flex-row gap-6 animate-fade-in">
+            
+            <!-- Esquerda: Visualização + Paleta -->
+            <div class="w-full lg:w-2/3 flex flex-col gap-0 border border-slate-700 rounded overflow-hidden shadow-lg shadow-emerald-900/10">
+                
+                <div class="bg-black/80 px-4 py-2 flex justify-between items-center border-b border-slate-700">
+                    <span class="text-xs font-mono text-emerald-400"><i class="fa-solid fa-crosshairs mr-2"></i>CLICK IMAGE TO PICK COLOR</span>
+                    <button id="btnOriginal" class="text-xs font-mono text-slate-400 hover:text-white px-2 py-1 bg-slate-800 rounded">HOLD TO VIEW ORIGINAL</button>
+                </div>
+
+                <!-- Viewer -->
+                <div class="interactive-wrapper group" id="viewerWrapper">
+                    <div id="displayArea">
+                        <img id="baseImg" alt="Original">
+                        <canvas id="renderCanvas"></canvas>
+                    </div>
+                </div>
+
+                <!-- Paleta de Cores Extraídas -->
+                <div class="bg-[#050505] p-2 border-t border-slate-700 flex items-center gap-3">
+                    <span class="text-[10px] font-mono text-slate-500 whitespace-nowrap"><i class="fa-solid fa-swatchbook mr-1"></i>AUTO-PALETTE:</span>
+                    <div id="paletteArea" class="flex flex-wrap gap-2">
+                        <!-- Swatches preenchidos via JS -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- Direita: Regras de Substituição & HUD -->
+            <div class="w-full lg:w-1/3 flex flex-col gap-4">
+                
+                <!-- Editor de Cores (Stack) -->
+                <div class="bg-black border border-slate-800 flex flex-col flex-grow max-h-[500px]">
+                    <div class="bg-slate-900 px-3 py-2 text-[11px] font-mono text-emerald-400 border-b border-slate-800 flex justify-between items-center">
+                        <span><i class="fa-solid fa-layer-group mr-1"></i>REPLACEMENT MATRICES</span>
+                        <span id="ruleCount" class="text-slate-500">0 ACTIVE</span>
+                    </div>
+                    
+                    <div id="rulesContainer" class="flex-grow p-3 flex flex-col gap-3 overflow-y-auto" style="min-height: 200px;">
+                        <!-- Mensagem Vazia -->
+                        <div id="emptyRulesMsg" class="w-full h-full flex flex-col items-center justify-center text-slate-600 font-mono text-xs opacity-70 p-4 text-center">
+                            <i class="fa-solid fa-eye-dropper text-2xl mb-2"></i>
+                            <p>NO RULES DEFINED.</p>
+                            <p>CLICK THE IMAGE OR PALETTE TO INITIATE COLOR REPLACEMENT.</p>
+                        </div>
+                        <!-- Regras geradas via JS entrarão aqui -->
+                    </div>
+                </div>
+
+                <!-- Botões de Ação -->
+                <div class="flex gap-4">
+                    <button id="btnReset" class="py-4 px-6 border border-slate-700 bg-slate-900 text-slate-400 hover:text-white hover:bg-slate-800 font-mono text-xs uppercase tracking-[0.1em] transition-colors flex items-center gap-2">
+                        <i class="fa-solid fa-trash"></i> CLEAR ALL
+                    </button>
+                    <button id="btnDownload" class="flex-grow py-4 bg-gradient-to-r from-emerald-700 to-green-600 hover:from-emerald-600 hover:to-green-500 text-white font-bold tracking-[0.2em] shadow-lg shadow-emerald-900/50 clip-path-polygon transition-transform active:scale-[0.99] flex justify-center items-center gap-3">
+                        <i class="fa-solid fa-download"></i> EXPORT REPAINT
+                    </button>
+                </div>
+
+                <!-- Terminal Log -->
+                <div class="bg-black border border-slate-800 p-1">
+                    <div class="bg-slate-900 px-2 py-1 text-[10px] font-mono text-slate-400 border-b border-slate-800">SYSTEM LOG</div>
+                    <div id="systemLog" class="terminal h-24">
+                        <div>> REPAINTER READY.</div>
+                        <div>> WAITING FOR INPUT...</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // --- Setup Inicial e Referências DOM ---
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+        const uploadSection = document.getElementById('uploadSection');
+        const resultDashboard = document.getElementById('resultDashboard');
+        const systemLog = document.getElementById('systemLog');
+        
+        const displayArea = document.getElementById('displayArea');
+        const baseImg = document.getElementById('baseImg');
+        const renderCanvas = document.getElementById('renderCanvas');
+        const ctx = renderCanvas.getContext('2d', { willReadFrequently: true });
+        
+        const paletteArea = document.getElementById('paletteArea');
+        const rulesContainer = document.getElementById('rulesContainer');
+        const emptyRulesMsg = document.getElementById('emptyRulesMsg');
+        const ruleCountTxt = document.getElementById('ruleCount');
+        
+        const btnReset = document.getElementById('btnReset');
+        const btnDownload = document.getElementById('btnDownload');
+        const btnOriginal = document.getElementById('btnOriginal');
+        
+        const eyeDropperTip = document.getElementById('eyeDropperTip');
+        const eyeDropperColor = document.getElementById('eyeDropperColor');
+
+        // Variáveis de Estado e Imagem
+        let originalImageData = null; 
+        let currentImgWidth = 0;
+        let currentImgHeight = 0;
+        
+        // Estrutura das Regras de Substituição
+        let rules = []; // Array de objetos { id, srcR, srcG, srcB, targetHex, tolerance }
+        let ruleCounter = 0;
+        let renderRequested = false;
+
+        // --- Logger do Terminal ---
+        function log(msg, type = 'info') {
+            const div = document.createElement('div');
+            const time = new Date().toLocaleTimeString('pt-BR', {hour12:false});
+            div.innerHTML = `<span class="opacity-50">[${time}]</span> ${msg}`;
+            if(type === 'error') div.style.color = '#ff3333';
+            if(type === 'warning') div.style.color = '#eab308';
+            if(type === 'process') div.style.color = '#6ee7b7';
+            systemLog.appendChild(div);
+            systemLog.scrollTop = systemLog.scrollHeight;
+        }
+
+        // --- Helpers de Cor ---
+        function rgbToHex(r, g, b) {
+            return "#" + (1 << 24 | r << 16 | g << 8 | b).toString(16).slice(1).toUpperCase();
+        }
+
+        function hexToRgb(hex) {
+            let bigint = parseInt(hex.slice(1), 16);
+            return [(bigint >> 16) & 255, (bigint >> 8) & 255, bigint & 255];
+        }
+
+        function rgbToHsl(r, g, b) {
+            r /= 255, g /= 255, b /= 255;
+            let max = Math.max(r, g, b), min = Math.min(r, g, b);
+            let h, s, l = (max + min) / 2;
+            if (max == min) { h = s = 0; } 
+            else {
+                let d = max - min;
+                s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+                switch (max) {
+                    case r: h = (g - b) / d + (g < b ? 6 : 0); break;
+                    case g: h = (b - r) / d + 2; break;
+                    case b: h = (r - g) / d + 4; break;
+                }
+                h /= 6;
+            }
+            return [h, s, l];
+        }
+
+        function hslToRgb(h, s, l) {
+            let r, g, b;
+            if (s == 0) { r = g = b = l; } 
+            else {
+                const hue2rgb = (p, q, t) => {
+                    if (t < 0) t += 1;
+                    if (t > 1) t -= 1;
+                    if (t < 1/6) return p + (q - p) * 6 * t;
+                    if (t < 1/2) return q;
+                    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+                    return p;
+                };
+                let q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+                let p = 2 * l - q;
+                r = hue2rgb(p, q, h + 1/3);
+                g = hue2rgb(p, q, h);
+                b = hue2rgb(p, q, h - 1/3);
+            }
+            return [Math.round(r * 255), Math.round(g * 255), Math.round(b * 255)];
+        }
+
+        // --- Eventos de Upload ---
+        dropZone.addEventListener('click', () => fileInput.click());
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault(); dropZone.classList.remove('dragover');
+            if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        fileInput.addEventListener('change', (e) => { if(e.target.files.length) handleFile(e.target.files[0]); });
+        window.addEventListener('paste', (e) => {
+            const items = (e.clipboardData || e.originalEvent.clipboardData).items;
+            for (let index in items) {
+                if (items[index].kind === 'file' && items[index].type.includes('image/')) {
+                    handleFile(items[index].getAsFile());
+                    break;
+                }
+            }
+        });
+
+        // --- Manipulação do Arquivo e Extração de Paleta ---
+        function handleFile(file) {
+            if (!file.type.startsWith('image/')) return alert('INVALID FILE TYPE');
+            
+            uploadSection.classList.add('hidden');
+            resultDashboard.classList.remove('hidden');
+            
+            log(`> CARREGANDO IMAGEM: ${file.name}`);
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.src = e.target.result;
+                img.onload = () => {
+                    // Resolução máxima interna de 1200px para garantir performance Real-Time
+                    const MAX_WIDTH = 1200; 
+                    let w = img.width, h = img.height;
+                    if(w > MAX_WIDTH) {
+                        h = Math.floor(h * (MAX_WIDTH / w)); w = MAX_WIDTH;
+                    }
+                    currentImgWidth = w;
+                    currentImgHeight = h;
+                    
+                    baseImg.src = img.src;
+                    renderCanvas.width = w;
+                    renderCanvas.height = h;
+                    
+                    ctx.drawImage(img, 0, 0, w, h);
+                    originalImageData = ctx.getImageData(0, 0, w, h);
+                    
+                    log(`> TRAMA DE PIXELS MAPEADA.`);
+                    generateAutoPalette(originalImageData.data);
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // Algoritmo de Extração Rápida de Cores (Quantização via Hash)
+        function generateAutoPalette(data) {
+            log(`> CALCULANDO DOMINÂNCIA CROMÁTICA...`, 'process');
+            let colorBuckets = {};
+            
+            // Pula pixels para performance (Amostragem)
+            for (let i = 0; i < data.length; i += 40) {
+                let r = Math.round(data[i] / 32) * 32;
+                let g = Math.round(data[i+1] / 32) * 32;
+                let b = Math.round(data[i+2] / 32) * 32;
+                
+                // Ignora pretos e brancos muito puros
+                if ((r<30&&g<30&&b<30) || (r>225&&g>225&&b>225)) continue;
+
+                let key = `${r},${g},${b}`;
+                colorBuckets[key] = (colorBuckets[key] || 0) + 1;
+            }
+
+            // Ordena pelo mais frequente
+            let sortedColors = Object.keys(colorBuckets).sort((a, b) => colorBuckets[b] - colorBuckets[a]);
+            let topColors = sortedColors.slice(0, 14); // Pega as top 14 cores
+            
+            paletteArea.innerHTML = '';
+            topColors.forEach(rgbStr => {
+                let [r, g, b] = rgbStr.split(',').map(Number);
+                let hex = rgbToHex(r, g, b);
+                
+                let swatch = document.createElement('div');
+                swatch.className = 'swatch';
+                swatch.style.backgroundColor = hex;
+                swatch.title = hex;
+                
+                swatch.addEventListener('click', () => {
+                    addRepaintRule(r, g, b);
+                });
+                
+                paletteArea.appendChild(swatch);
+            });
+            log(`> PALETA DE ARTISTA GERADA.`);
+        }
+
+        // --- EYEDROPPER TOOL (Conta-gotas no Canvas) ---
+        function getCursorPos(canvas, evt) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            return {
+                x: Math.floor((evt.clientX - rect.left) * scaleX),
+                y: Math.floor((evt.clientY - rect.top) * scaleY)
+            };
+        }
+
+        displayArea.addEventListener('mousemove', (e) => {
+            if (!originalImageData) return;
+            
+            const pos = getCursorPos(renderCanvas, e);
+            if (pos.x < 0 || pos.x >= currentImgWidth || pos.y < 0 || pos.y >= currentImgHeight) {
+                eyeDropperTip.style.display = 'none';
+                return;
+            }
+
+            // Exibe a Dica Visual acompanhando o mouse
+            eyeDropperTip.style.display = 'block';
+            eyeDropperTip.style.left = (e.clientX - 15) + 'px';
+            eyeDropperTip.style.top = (e.clientY - 45) + 'px';
+            
+            // Lê a cor original do pixel apontado
+            const idx = (pos.y * currentImgWidth + pos.x) * 4;
+            const r = originalImageData.data[idx];
+            const g = originalImageData.data[idx+1];
+            const b = originalImageData.data[idx+2];
+            
+            eyeDropperColor.style.backgroundColor = `rgb(${r},${g},${b})`;
+            
+            // Armazena a cor no dataset para o click
+            displayArea.dataset.currR = r;
+            displayArea.dataset.currG = g;
+            displayArea.dataset.currB = b;
+        });
+
+        displayArea.addEventListener('mouseleave', () => {
+            eyeDropperTip.style.display = 'none';
+        });
+
+        displayArea.addEventListener('click', () => {
+            if (!originalImageData || !displayArea.dataset.currR) return;
+            let r = parseInt(displayArea.dataset.currR);
+            let g = parseInt(displayArea.dataset.currG);
+            let b = parseInt(displayArea.dataset.currB);
+            addRepaintRule(r, g, b);
+        });
+
+
+        // --- GERENCIAMENTO DE REGRAS (UI) ---
+        function addRepaintRule(r, g, b) {
+            emptyRulesMsg.style.display = 'none';
+            ruleCounter++;
+            
+            const hexSource = rgbToHex(r, g, b);
+            const id = `rule_${Date.now()}`;
+            
+            // Inicia com um "Target" levemente diferente da origem para dar feedback visual imediato
+            const hslBase = rgbToHsl(r,g,b);
+            const targetHex = rgbToHex(...hslToRgb((hslBase[0] + 0.3) % 1.0, hslBase[1], hslBase[2])); // Gira a matiz
+            
+            // Registra no State
+            rules.push({
+                id: id,
+                srcR: r, srcG: g, srcB: b,
+                targetHex: targetHex,
+                tolerance: 30 // Padrão
+            });
+            
+            updateRuleCount();
+            log(`> NOVA MATRIZ DEFINIDA: Origem ${hexSource}`);
+
+            // Constrói UI do Card
+            const card = document.createElement('div');
+            card.className = 'rule-card';
+            card.id = id;
+            
+            card.innerHTML = `
+                <div class="flex justify-between items-center w-full">
+                    <div class="flex items-center gap-3">
+                        <div class="flex flex-col items-center gap-1">
+                            <span class="text-[9px] text-slate-500 font-mono">SOURCE</span>
+                            <div class="w-[35px] h-[35px] rounded border border-slate-600" style="background-color: ${hexSource}"></div>
+                        </div>
+                        
+                        <i class="fa-solid fa-arrow-right-long text-emerald-500 opacity-50"></i>
+                        
+                        <div class="flex flex-col items-center gap-1">
+                            <span class="text-[9px] text-emerald-400 font-mono">TARGET</span>
+                            <input type="color" class="color-input target-picker" value="${targetHex}">
+                        </div>
+                    </div>
+                    
+                    <button class="btn-del text-slate-500 hover:text-red-500 p-2 transition-colors">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                </div>
+                
+                <div class="w-full mt-2">
+                    <div class="flex justify-between text-[10px] font-mono mb-1">
+                        <span class="text-slate-400">TOLERANCE SPREAD</span>
+                        <span class="text-emerald-400 tol-val">30%</span>
+                    </div>
+                    <input type="range" min="5" max="150" value="30" class="cyber-slider tol-slider w-full">
+                </div>
+            `;
+            
+            // Event Listeners do Card
+            const picker = card.querySelector('.target-picker');
+            const slider = card.querySelector('.tol-slider');
+            const valTxt = card.querySelector('.tol-val');
+            const btnDel = card.querySelector('.btn-del');
+            
+            picker.addEventListener('input', (e) => {
+                const rule = rules.find(r => r.id === id);
+                if(rule) { rule.targetHex = e.target.value; requestRepaint(); }
+            });
+            
+            slider.addEventListener('input', (e) => {
+                const val = e.target.value;
+                valTxt.textContent = `${val}%`;
+                const rule = rules.find(r => r.id === id);
+                if(rule) { rule.tolerance = parseInt(val); requestRepaint(); }
+            });
+            
+            btnDel.addEventListener('click', () => {
+                rules = rules.filter(r => r.id !== id);
+                card.remove();
+                updateRuleCount();
+                requestRepaint();
+                if(rules.length === 0) emptyRulesMsg.style.display = 'flex';
+                log(`> MATRIZ DELETADA.`);
+            });
+            
+            rulesContainer.appendChild(card);
+            
+            // Força a rolagem para baixo
+            rulesContainer.scrollTop = rulesContainer.scrollHeight;
+            
+            // Roda o paint inicial
+            requestRepaint();
+        }
+
+        function updateRuleCount() {
+            ruleCountTxt.textContent = `${rules.length} ACTIVE`;
+        }
+
+        btnReset.addEventListener('click', () => {
+            rules = [];
+            document.querySelectorAll('.rule-card').forEach(e => e.remove());
+            emptyRulesMsg.style.display = 'flex';
+            updateRuleCount();
+            requestRepaint();
+            log(`> RESET GLOBAL: TODAS AS MATRIZES LIMPAS.`);
+        });
+
+        // Toggle Before/After com o mouse
+        btnOriginal.addEventListener('mousedown', () => { renderCanvas.style.opacity = '0'; });
+        btnOriginal.addEventListener('mouseup', () => { renderCanvas.style.opacity = '1'; });
+        btnOriginal.addEventListener('mouseleave', () => { renderCanvas.style.opacity = '1'; });
+        btnOriginal.addEventListener('touchstart', () => { renderCanvas.style.opacity = '0'; });
+        btnOriginal.addEventListener('touchend', () => { renderCanvas.style.opacity = '1'; });
+
+        // --- ENGINE DE RENDERIZAÇÃO REAL-TIME (HSL REPAINT) ---
+        function requestRepaint() {
+            if(!renderRequested) {
+                renderRequested = true;
+                requestAnimationFrame(processRepaint);
+            }
+        }
+
+        function processRepaint() {
+            if (!originalImageData) {
+                renderRequested = false;
+                return;
+            }
+
+            const w = currentImgWidth;
+            const h = currentImgHeight;
+            const srcData = originalImageData.data;
+            
+            // Se não houver regras, apenas copia a original e sai
+            if (rules.length === 0) {
+                ctx.putImageData(originalImageData, 0, 0);
+                renderRequested = false;
+                return;
+            }
+
+            // Pré-calcula os HSL dos Targets para ganhar performance dentro do loop (Otimização crística)
+            const precomputedRules = rules.map(rule => {
+                const trgb = hexToRgb(rule.targetHex);
+                const thsl = rgbToHsl(trgb[0], trgb[1], trgb[2]);
+                return {
+                    srcR: rule.srcR, srcG: rule.srcG, srcB: rule.srcB,
+                    targetH: thsl[0], targetS: thsl[1],
+                    // Aumentar o multiplicador da tolerancia para cobrir espectros na UI (Slider de 5 a 150 mapeia para distancia de cor RGB)
+                    toleranceSq: Math.pow(rule.tolerance * 1.5, 2), 
+                    rawTol: rule.tolerance * 1.5
+                };
+            });
+
+            // Cria novo buffer de saída
+            const outImgData = new ImageData(new Uint8ClampedArray(srcData), w, h);
+            const dstData = outImgData.data;
+
+            // Loop pesadíssimo (A mágica acontece aqui)
+            for (let i = 0; i < srcData.length; i += 4) {
+                let r = srcData[i];
+                let g = srcData[i+1];
+                let b = srcData[i+2];
+
+                // Avalia as regras (A primeira que "pegar" o pixel ganha)
+                for (let j = 0; j < precomputedRules.length; j++) {
+                    const rule = precomputedRules[j];
+                    
+                    // Distância Euclidiana em RGB (Quão próxima é a cor da foto com a cor clicada)
+                    let distSq = Math.pow(r - rule.srcR, 2) + Math.pow(g - rule.srcG, 2) + Math.pow(b - rule.srcB, 2);
+                    
+                    if (distSq < rule.toleranceSq) {
+                        let dist = Math.sqrt(distSq);
+                        
+                        // Fator de suavização (Feathering) nas bordas da tolerância para não ficar serrilhado
+                        let blendFactor = 1.0 - (dist / rule.rawTol);
+                        blendFactor = Math.pow(blendFactor, 0.8); // Easing curve (Deixa mais suave)
+
+                        // MÁGICA DA ILUMINAÇÃO: 
+                        // Extrai a luminosidade exata do pixel ORIGINAL
+                        const hslPixel = rgbToHsl(r, g, b);
+                        const pLight = hslPixel[2]; 
+                        
+                        // Reconstrói a cor usando: Matiz Nova, Saturação Nova, Luminosidade ANTIGA
+                        const newRgb = hslToRgb(rule.targetH, rule.targetS, pLight);
+
+                        // Aplica o Blend (Transição suave entre a cor velha e a nova baseada no quão parecida é)
+                        dstData[i]   = r * (1 - blendFactor) + newRgb[0] * blendFactor;
+                        dstData[i+1] = g * (1 - blendFactor) + newRgb[1] * blendFactor;
+                        dstData[i+2] = b * (1 - blendFactor) + newRgb[2] * blendFactor;
+                        
+                        break; // Se aplicou uma regra, não checa as outras pro mesmo pixel
+                    }
+                }
+            }
+
+            // Manda pro Canvas
+            ctx.putImageData(outImgData, 0, 0);
+            renderRequested = false;
+        }
+
+        // --- Botão de Download ---
+        btnDownload.addEventListener('click', () => {
+            if(!originalImageData) return;
+            const a = document.createElement('a');
+            a.href = renderCanvas.toDataURL('image/jpeg', 0.95);
+            a.download = `GamaRepainter_ULTRA_${Date.now()}.jpg`;
+            document.body.appendChild(a); a.click(); document.body.removeChild(a);
+            log(`> ARQUIVO EXPORTADO PARA A MÁQUINA LOCAL.`, 'process');
+        });
+
+    </script>
+</body>
+</html>
